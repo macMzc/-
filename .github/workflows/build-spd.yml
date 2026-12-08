@@ -36,6 +36,8 @@ jobs:
               t=p.read_text()
               assert t.count(old)==1, (str(p),old)
               p.write_text(t.replace(old,new))
+          replace('build.gradle','appAndroidCompileSDK = 37','appAndroidCompileSDK = 36')
+          replace('build.gradle','appAndroidTargetSDK = 37','appAndroidTargetSDK = 36')
           replace('build.gradle',"appName = 'Shattered Pixel Dungeon'","appName = 'SPD 修改助手'")
           replace('build.gradle',"appPackageName = 'com.shatteredpixel.shatteredpixeldungeon'","appPackageName = 'com.shatteredpixel.shatteredpixeldungeon.cheat'")
           replace(base/'actors/hero/Hero.java','public void damage( int dmg, Object src ) {','public void damage( int dmg, Object src ) {\n        if (com.shatteredpixel.shatteredpixeldungeon.windows.WndCheat.invincible) return;')
@@ -117,7 +119,7 @@ jobs:
           }
           JAVA
       - name: Install SDK
-        run: sdkmanager 'platforms;android-37'
+        run: sdkmanager 'platforms;android-36'
       - name: Compile and sign debug APK
         working-directory: spd
         run: bash gradlew :android:assembleDebug --stacktrace
