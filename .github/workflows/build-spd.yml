@@ -1,0 +1,130 @@
+name: Build SPD mod APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-spd.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Download official source
+        run: |
+          curl --fail --location --retry 3 https://github.com/00-Evan/shattered-pixel-dungeon/archive/refs/tags/v4.0.3.tar.gz -o spd.tar.gz
+          mkdir spd
+          tar -xzf spd.tar.gz -C spd --strip-components=1
+      - name: Apply modification
+        working-directory: spd
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          base=Path('core/src/main/java/com/shatteredpixel/shatteredpixeldungeon')
+          def replace(path,old,new):
+              p=Path(path)
+              t=p.read_text()
+              assert t.count(old)==1, (str(p),old)
+              p.write_text(t.replace(old,new))
+          replace('build.gradle',"appName = 'Shattered Pixel Dungeon'","appName = 'SPD 修改助手'")
+          replace('build.gradle',"appPackageName = 'com.shatteredpixel.shatteredpixeldungeon'","appPackageName = 'com.shatteredpixel.shatteredpixeldungeon.cheat'")
+          replace(base/'actors/hero/Hero.java','public void damage( int dmg, Object src ) {','public void damage( int dmg, Object src ) {\n        if (com.shatteredpixel.shatteredpixeldungeon.windows.WndCheat.invincible) return;')
+          replace(base/'actors/buffs/Hunger.java','public boolean act() {','public boolean act() {\n        if (com.shatteredpixel.shatteredpixeldungeon.windows.WndCheat.noHunger) { spend(TICK); return true; }')
+          replace(base/'scenes/GameScene.java','add( toolbar );','''add( toolbar );
+              com.shatteredpixel.shatteredpixeldungeon.ui.RedButton cheat = new com.shatteredpixel.shatteredpixeldungeon.ui.RedButton("修改") {
+                  @Override protected void onClick(){ GameScene.show(new com.shatteredpixel.shatteredpixeldungeon.windows.WndCheat()); }
+              };
+              cheat.camera = uiCamera;
+              cheat.setRect(insets.left + 2, uiCamera.height / 2f, 30, 16);
+              add(cheat);''')
+          PY
+          cat > core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/windows/WndCheat.java <<'JAVA'
+          package com.shatteredpixel.shatteredpixeldungeon.windows;
+          import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
+          import com.shatteredpixel.shatteredpixeldungeon.items.Item;
+          import com.shatteredpixel.shatteredpixeldungeon.items.Generator;
+          import com.shatteredpixel.shatteredpixeldungeon.scenes.GameScene;
+          import java.util.*;
+          public class WndCheat extends WndOptions {
+              public static boolean invincible, noHunger;
+              public WndCheat(){
+                  super("修改助手", "仅在主动操作时修改。开关在重启后关闭。", "当前生命", "最大生命", "力量", "金币", "经验", "物品仓库", "无敌："+(invincible?"开":"关"), "停止饥饿："+(noHunger?"开":"关"), "探索地图");
+              }
+              interface IntAction { void apply(int n); }
+              static void number(String title,int initial,int min,int max,IntAction action){
+                  GameScene.show(new WndTextInput(title,"范围："+min+" 至 "+max,""+initial,10,false,"确定","取消"){
+                      @Override public void onSelect(boolean yes,String value){
+                          if(!yes)return;
+                          try { int n=Integer.parseInt(value.trim()); if(n<min||n>max)throw new IllegalArgumentException(); action.apply(n); }
+                          catch(Exception e){GameScene.show(new WndMessage("输入无效或操作失败"));}
+                      }
+                  });
+              }
+              @Override protected void onSelect(int i){
+                  if(Dungeon.hero==null||!Dungeon.hero.isAlive())return;
+                  switch(i){
+                      case 0:number("当前生命",Dungeon.hero.HP,1,Dungeon.hero.HT,n->Dungeon.hero.HP=n);break;
+                      case 1:number("最大生命",Dungeon.hero.HT,1,1000000,n->{Dungeon.hero.HTBoost+=n-Dungeon.hero.HT;Dungeon.hero.HT=n;Dungeon.hero.HP=Math.min(n,Dungeon.hero.HP);});break;
+                      case 2:number("力量",Dungeon.hero.STR,1,10000,n->Dungeon.hero.STR=n);break;
+                      case 3:number("金币",Dungeon.gold,0,100000000,n->Dungeon.gold=n);break;
+                      case 4:number("增加经验",0,0,10000,n->Dungeon.hero.earnExp(n,WndCheat.class));break;
+                      case 5:categories();break;
+                      case 6:invincible=!invincible;GameScene.show(new WndCheat());break;
+                      case 7:noHunger=!noHunger;GameScene.show(new WndCheat());break;
+                      case 8:Arrays.fill(Dungeon.level.mapped,true);GameScene.updateFog();break;
+                  }
+              }
+              static void categories(){
+                  ArrayList<Generator.Category> cats=new ArrayList<>(); ArrayList<String> names=new ArrayList<>();
+                  names.add("搜索全部");
+                  for(Generator.Category c:Generator.Category.values())if(c.classes!=null&&c.classes.length>0){cats.add(c);names.add(c.name());}
+                  GameScene.show(new WndOptions("物品仓库","选择分类或搜索",names.toArray(new String[0])){
+                      @Override protected void onSelect(int i){if(i==0)search();else list(cats.get(i-1),"",0);}
+                  });
+              }
+              static void search(){GameScene.show(new WndTextInput("搜索物品","中文名称或英文类名","",80,false,"搜索","取消"){
+                  @Override public void onSelect(boolean yes,String s){if(yes)list(null,s.trim().toLowerCase(Locale.ROOT),0);}
+              });}
+              static void list(Generator.Category cat,String query,int page){
+                  ArrayList<Item> items=new ArrayList<>();Set<Class<?>> seen=new HashSet<>();
+                  for(Generator.Category c:Generator.Category.values())if((cat==null||cat==c)&&c.classes!=null)for(Class<?> k:c.classes){
+                      if(!seen.add(k))continue;
+                      try{Item it=(Item)k.getDeclaredConstructor().newInstance();it.identify(false);if(it.name().toLowerCase(Locale.ROOT).contains(query)||k.getSimpleName().toLowerCase(Locale.ROOT).contains(query))items.add(it);}catch(Exception ignored){}
+                  }
+                  int start=page*5,end=Math.min(start+5,items.size());ArrayList<String> labels=new ArrayList<>();
+                  for(int j=start;j<end;j++)labels.add(items.get(j).name());
+                  if(end<items.size())labels.add("下一页");if(page>0)labels.add("上一页");labels.add("返回分类");
+                  GameScene.show(new WndOptions("物品列表","共 "+items.size()+" 项，第 "+(page+1)+" 页",labels.toArray(new String[0])){
+                      @Override protected void onSelect(int i){if(i<end-start)configure(items.get(start+i));else if(i==end-start&&end<items.size())list(cat,query,page+1);else if(page>0&&i==end-start+(end<items.size()?1:0))list(cat,query,page-1);else categories();}
+                  });
+              }
+              static void configure(Item item){number("数量",1,1,100,n->{if(item.isUpgradable())number("强化等级",0,0,100,l->grant(item,n,l));else grant(item,n,0);});}
+              static void grant(Item prototype,int n,int level){
+                  try{for(int j=0;j<(prototype.stackable?1:n);j++){
+                      Item it=prototype.getClass().getDeclaredConstructor().newInstance();it.quantity(prototype.stackable?n:1);if(it.isUpgradable())it.level(level);it.cursed=false;it.identify();if(!it.collect())Dungeon.level.drop(it,Dungeon.hero.pos);
+                  }Item.updateQuickslot();GameScene.show(new WndMessage("已生成物品，背包放不下的物品掉在脚下。"));}catch(Exception e){GameScene.show(new WndMessage("生成失败，可能已有部分物品生成。"));}
+              }
+          }
+          JAVA
+      - name: Install SDK
+        run: sdkmanager 'platforms;android-37'
+      - name: Compile and sign debug APK
+        working-directory: spd
+        run: bash gradlew :android:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPD-mod-4.0.3-APK
+          path: spd/android/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPD-mod-4.0.3-source
+          path: |
+            spd/
+            !spd/**/build/**
+            !spd/.gradle/**
