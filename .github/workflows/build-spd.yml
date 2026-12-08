@@ -14,7 +14,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      - name: Use runner Android SDK
+        run: |
+          test -n "$ANDROID_HOME"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)
+          test -x "$SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
       - name: Download official source
         run: |
           curl --fail --location --retry 3 https://github.com/00-Evan/shattered-pixel-dungeon/archive/refs/tags/v4.0.3.tar.gz -o spd.tar.gz
